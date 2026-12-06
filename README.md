@@ -30,6 +30,7 @@ Tracking apps show you charts after the month is over. The moment that changes b
 - **Paste any bank SMS** into the chat and it's logged — the universal fallback that needs no phone setup
 - **Rules**: `rule amazon now groceries` — teach it permanently; `delete` by replying to a wrong alert
 - **9 pm digest**: today and this week by category, who spent what, month running total, what's still untagged
+- **Refunds** net out automatically: a credit from a merchant you paid (or any SMS saying refund/reversal) is logged as negative spend in the same category; `refund 500 food @ zomato` by hand
 - **Transfers and investments** shown separately as "moved, not spent", by recipient
 - Fixed, editable category list with aliases and emoji (Categories tab); `add category Pets 🐶` from chat
 - **Watchlist** (optional): name merchants or amount ranges in Config (`WATCH_MERCHANTS`, `WATCH_BANDS`) and those payments are flagged in red, with a running count for the month
@@ -57,7 +58,7 @@ Parsers included: IDFC First, Axis, Kotak (UPI and card formats). Adding a bank 
 ## Setup (≈1 hour, once)
 
 1. **Sheet + script.** Create a blank Google Sheet, copy its ID. Open [script.google.com](https://script.google.com) → New project → paste `Code.gs`. Project Settings → Script properties → add `SHEET_ID` and `WA_TOKEN` (from step 3). Run `setup()` once (approve permissions). Tabs appear. Run `migrateSecrets()` → note the `WEBHOOK_SECRET` it prints.
-2. **Deploy.** Deploy → New deployment → Web app → *Execute as me*, *Anyone* → copy the URL into Config → `WEBAPP_URL`. Everywhere you use the URL (Meta, Shortcuts), append `?k=<WEBHOOK_SECRET>`. **Every code change afterwards needs Deploy → Manage deployments → ✏️ → New version.**
+2. **Deploy.** Deploy → New deployment → Web app → *Execute as me*, *Anyone* → copy the URL into Config → `WEBAPP_URL`. Everywhere you use the URL (Meta, Shortcuts), append `?k=<WEBHOOK_SECRET>`. **Every code change afterwards needs Deploy → Manage deployments → ✏️ → New version** — or set up [automatic deploys from GitHub](docs/deploy.md) once and never do it by hand again.
 3. **WhatsApp.** Follow [docs/whatsapp-setup.md](docs/whatsapp-setup.md): Meta app, permanent token, `spend_alert` template, webhook, publish, subscribe the WABA to the app. Fill `WA_*` rows in Config. `WA_NAMES` maps phone numbers to names (`91XXXXXXXXXX=Me,91YYYYYYYYYY=Partner`).
 4. **Capture.** Per phone, either:
    - iPhone: a Shortcut with one action — *Get Contents of URL* → `WEBAPP_URL`, POST, JSON `{text: Shortcut Input, source: "SMS", who: "Name"}` — triggered by an Automation *When I get a message containing "Kotak Bank"* (text match is more reliable than sender match), Run Immediately.

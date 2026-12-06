@@ -1,0 +1,27 @@
+# Auto-deploy Code.gs to Google Apps Script on every push to main.
+# One-time setup (see docs/deploy.md): three repository secrets —
+#   CLASPRC        contents of ~/.clasprc.json after `clasp login` on your laptop
+#   SCRIPT_ID      Apps Script project ID (Project Settings → IDs → Script ID)
+#   DEPLOYMENT_ID  the web app deployment ID (Deploy → Manage deployments → the live one)
+name: Deploy to Apps Script
+on:
+  push:
+    branches: [main]
+    paths: ["Code.gs", "appsscript.json", ".github/workflows/deploy.yml"]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm install -g @google/clasp
+      - name: Write clasp credentials
+        run: |
+          echo '${{ secrets.CLASPRC }}' > ~/.clasprc.json
+          echo '{ "scriptId": "${{ secrets.SCRIPT_ID }}", "rootDir": "." }' > .clasp.json
+      - name: Push code
+        run: clasp push --force
+      - name: New version on the live web app
+        run: clasp deploy --deploymentId "${{ secrets.DEPLOYMENT_ID }}" --description "GitHub ${GITHUB_SHA::7}"

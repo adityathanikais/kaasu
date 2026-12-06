@@ -390,16 +390,17 @@ function registerNumber() {
 function testWhatsApp() { String(cfg('WA_RECIPIENTS', '')).split(',').map(x => x.replace(/\D/g, '')).filter(x => x.length >= 10).forEach(n => Logger.log(sendWhatsApp(n, '✅ Spend tracker connected.').getContentText())); }
 
 function pingTx(r) {
-  const amt = r.currency === 'USD' ? `$${r.orig} (${fmtINR(r.amountInr)})` : fmtINR(r.amountInr);
-  const icon = r.flag ? '🔴' : r.spend === 'Y' ? '💸' : '↔️';
+  const amt = (r.currency === 'USD' ? `$${Math.abs(r.orig)} (${fmtINR(Math.abs(r.amountInr))})` : fmtINR(Math.abs(r.amountInr))) + (r.amountInr < 0 ? ' refund' : '');
+  const refund = r.amountInr < 0;
+  const icon = refund ? '↩️' : r.flag ? '🔴' : r.spend === 'Y' ? '💸' : '↔️';
   const when = Utilities.formatDate(new Date(), TZ, 'HH:mm');
   const src = String(r.source || '').replace(/ SMS$/i, '');
   const who = niceName(r.payee);
-  const tag = r.spend === 'Y' ? `${catEmoji(r.cat)} ${r.cat}` : `${catEmoji(r.cat)} ${r.cat} · moved, not spent`;
+  const tag = refund ? `${catEmoji(r.cat)} ${r.cat} · back in the account, total reduced` : r.spend === 'Y' ? `${catEmoji(r.cat)} ${r.cat}` : `${catEmoji(r.cat)} ${r.cat} · moved, not spent`;
   const stamp = r.date && r.date !== today() ? Utilities.formatDate(parseDate(r.date), TZ, 'EEE d MMM') : when;
   let msg = `${icon} *${amt}* · ${who}\n${tag} · ${stamp} · ${src}` + (names().length > 1 ? ` · ${r.who}` : '') + `\n\n` + todayBlock();
   if (r.flag) { const n = flaggedMonth(); msg += `\n\n⚠️ ${r.flag === 'watchlist' ? 'Watchlist merchant' : 'Watchlist amount range'} — ${n.count} this month, ${fmtINR(n.amount)}.`; }
-  if (r.cat === 'Untagged' || r.cat === 'Other') msg += `\n\n_What was this? Reply to this message with one word:_ ${shortMenu()}`;
+  if (!refund && (r.cat === 'Untagged' || r.cat === 'Other')) msg += `\n\n_What was this? Reply to this message with one word:_ ${shortMenu()}`;
   return send(msg);
 }
 const niceName = (p) => { const s = String(p || '').trim(); return /[a-z]/.test(s) ? s : titleCase(s); };
@@ -499,7 +500,8 @@ function detailsBlock(q) {
   const multi = names().length > 1 && !who;
   const lines = rows.slice(0, 30).map((r, i) => {
     const d = dateStr(r[0]); const when = (d === today() ? 'Today' : Utilities.formatDate(parseDate(d), TZ, 'EEE d MMM')) + ' ' + String(r[1]).slice(0, 5);
-    return `${i + 1}. *${niceName(r[5])}* — ${when} · ${fmtINR(Number(r[2]))}${multi ? ' · ' + (r[12] || names()[0]) : ''}${cat ? '' : ' · ' + catEmoji(r[6]) + ' ' + r[6]}`;
+    const amt = Number(r[2]) < 0 ? `↩️ ${fmtINR(Math.abs(Number(r[2])))} refund` : fmtINR(Number(r[2]));
+    return `${i + 1}. *${niceName(r[5])}* — ${when} · ${amt}${multi ? ' · ' + (r[12] || names()[0]) : ''}${cat ? '' : ' · ' + catEmoji(r[6]) + ' ' + r[6]}`;
   });
   return head + '\n\n' + lines.join('\n') + (rows.length > 30 ? `\n…and ${rows.length - 30} more. Narrow it down with a category.` : '');
 }
@@ -564,10 +566,10 @@ function parseSms(text, source, who, note) {
   text = String(text).replace(/\s+/g, ' ').trim();
   const bank = /idfc/i.test(text) ? 'IDFC SMS' : /kotak/i.test(text) ? 'Kotak SMS' : /hdfc bank|from hdfc|hdfcbk/i.test(text) ? 'HDFC SMS' : /icici bank|icicib/i.test(text) ? 'ICICI SMS' : /\bsbi\b/i.test(text) ? 'SBI SMS' : /axis bank|\baxis\b(?!bank)/i.test(text.replace(/@\S+/g, '')) ? 'Axis SMS' : (source || 'SMS');
   // Ignore pure credits / OTPs / promos. Debits say "debited", "Spent", or "Payment of ... made".
-  if (!/debited|spent|paid|\bsent\b|payment of|purchase|withdrawn/i.test(text)) return false;
-  if (/\b(received|credited)\b/i.test(text) && !/debited|spent|\bsent\b|paid/i.test(text)) return false;
-  if (/credited (?:to|in) your|has been credited|is credited/i.test(text) && !/debited/i.test(text)) return false;
   if (/\bOTP\b/i.test(text)) return false;
+  const isCredit = /\b(received|credited|refund|reversal|reversed|cashback)\b/i.test(text) && !/debited|spent|\bsent\b|\bpaid\b|withdrawn/i.test(text);
+  if (isCredit) return parseRefund(text, bank, who, note);
+  if (!/debited|spent|paid|\bsent\b|payment of|purchase|withdrawn/i.test(text)) return false;
 
   // Amount: the figure attached to the action word, never the available balance.
   const m = text.match(/(?:debited|spent|paid|sent|withdrawn)\s*(?:by|of)?\s*(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d+)?)/i)
@@ -598,6 +600,32 @@ function parseSms(text, source, who, note) {
   const dm = text.match(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{2}|\d{4})\b/);
   if (dm) { const y = dm[3].length === 2 ? '20' + dm[3] : dm[3]; const cand = `${y}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`; if (cand <= today() && cand >= addDays(today(), -60)) date = cand; }
   return addTx({ amountInr: amount, payee, source: bank, id, who, date, note: note || '' }) || false; // false = duplicate
+}
+// A credit is logged as a refund (negative spend, same category) only when it is clearly one:
+// the SMS says refund/reversal/cashback, or the sender is a merchant we already have a spend rule for.
+// Salary, transfers from people, interest etc. are ignored (they are not spend coming back).
+function parseRefund(text, bank, who, note) {
+  const m = text.match(/(?:Rs\.?|INR|₹)\s*([\d,]+(?:\.\d+)?)/i); if (!m) return false;
+  const amount = parseFloat(m[1].replace(/,/g, ''));
+  let payee = (text.match(/\b(?:from|by)\s+(?:VPA\s+)?([A-Za-z0-9][A-Za-z0-9 .&'@_-]{2,60}?)(?:\s+on\s+\d|\s*\.\s*UPI|\s+credited|\s*\.|\s+via|\s+Ref|$)/i) || [])[1]
+           || 'Refund';
+  payee = payee.replace(/\s+/g, ' ').trim();
+  if (/@/.test(payee)) { const local = payee.split('@')[0]; payee = (local.length > 18 ? local.slice(0, 18) : local).replace(/[._-]+/g, ' ').trim() + ' (UPI)'; }
+  const explicit = /\b(refund|reversal|reversed|cashback)\b/i.test(text);
+  const { cat, spend } = categorise(payee);
+  if (/\b(salary|interest|dividend|payroll|maturity|redemption)\b/i.test(text)) return false;
+  if (!explicit) {
+    if (spend !== 'Y' || cat === 'Untagged' || cat === 'Other') return false; // a person or unknown sender paying you: not a refund
+    // Only a merchant you actually paid recently (≥ this amount) can be refunding you.
+    const key = payee.toLowerCase().split(/\s+/)[0]; const since = addDays(today(), -60);
+    const paid = txRows().some(r => Number(r[2]) >= amount && dateStr(r[0]) >= since && String(r[5]).toLowerCase().split(/\s+/)[0] === key);
+    if (!paid) return false;
+  }
+  const id = (text.match(/RRN\s*(\d{8,})/i) || text.match(/UPI\/P2[AM]\/(\d{9,})/i) || text.match(/Ref(?:erence)?\s*(?:No\.?|#|:)?\s*(\w{6,})/i) || [])[1]
+          || `${bank}-refund-${today()}-${amount}-${payee.slice(0, 12)}`;
+  let date = ''; const dm = text.match(/\b(\d{1,2})[-\/](\d{1,2})[-\/](\d{2}|\d{4})\b/);
+  if (dm) { const y = dm[3].length === 2 ? '20' + dm[3] : dm[3]; const cand = `${y}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`; if (cand <= today() && cand >= addDays(today(), -60)) date = cand; }
+  return addTx({ amountInr: -amount, payee, source: bank, id, who, date, note: note || '', category: catByName(cat) }) || false;
 }
 // ---------- WHATSAPP INBOUND: tag by replying ----------
 function handleWhatsAppWebhook(body) {
@@ -643,7 +671,7 @@ food · groceries · shopping · cab · travel · bills · health · kids · fun
 *3. Add a payment the bot missed* — copy the bank SMS and paste it here. Done.
 
 Extras:
-• *450 coffee* — add a cash spend · *yesterday 1311 food @ Corner Cafe for Asha* — back-dated, for someone
+• *450 coffee* — add a cash spend · *refund 500 food @ zomato* — money back · *yesterday 1311 food @ Corner Cafe for Asha* — back-dated, for someone
 • *tag ramesh help* — name a payment by the person's name\n• *rule amazon now groceries* — teach a permanent rule\n• swipe-reply *delete* on a wrong alert to remove it
 • *categories* — the full list
 • *add category Pets 🐶* — new category
@@ -733,6 +761,9 @@ function handleUserText(t, replyTo, repliedTo, msgId) {
     if (idx < 0) return reply(`No payment found with "${needle}" in the name.`);
     return applyTag(idx + 2, cat, reply, '');
   }
+  // Manual refund: "refund 500 food @ zomato" · "-500 food" · "yesterday refund 300 cab @ uber"
+  let isRefund = false;
+  if (/^\/?(?:(?:yesterday|today|\d{1,2}\s*[a-z]{3}[a-z]*|\d{1,2}[\/-]\d{1,2})\s+)?(?:refund|reversal|-\s*\d)/i.test(t)) { isRefund = true; t = t.replace(/\b(refund|reversal)\b\s*/i, '').replace(/(^|\s)-\s*(?=\d)/, '$1').trim(); }
   // Manual entry: "450 coffee" · "450 coffee @ Chai Kings" · "yesterday 1311 food @ Corner Cafe for Asha" · "5 dec 200 cab"
   m = t.match(/^(?:(yesterday|today|\d{1,2}\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|\d{1,2}[\/-]\d{1,2})\s+)?\$?\s*([\d.,]+)\s+(.+?)(?:\s*@\s*(.+?))?(?:\s+for\s+([A-Za-z]+))?$/i);
   if (m && /^\$?\s*[\d.,]+/.test(m[2]) && /\d/.test(m[2])) {
@@ -740,7 +771,8 @@ function handleUserText(t, replyTo, repliedTo, msgId) {
     if (!isNaN(orig) && orig > 0) {
       const cat = matchCategory(m[3]); const payee = m[4] ? m[4].trim() : (cat ? `Cash · ${cat.name}` : m[3].trim());
       const who = m[5] ? (names().find(n => n.toLowerCase() === m[5].toLowerCase()) || replyTo) : replyTo;
-      addTx({ amountInr: usd ? orig * rate : orig, currency: usd ? 'USD' : 'INR', orig, payee, source: 'Manual', id: `manual-${Date.now()}`, who, date: parseWhen(m[1]), category: cat, note: msgId || '' });
+      const sign = isRefund ? -1 : 1;
+      addTx({ amountInr: sign * (usd ? orig * rate : orig), currency: usd ? 'USD' : 'INR', orig: sign * orig, payee: isRefund && !m[4] && cat ? `Refund · ${cat.name}` : payee, source: 'Manual', id: `manual-${Date.now()}`, who, date: parseWhen(m[1]), category: cat, note: msgId || '' });
       return;
     }
   }
