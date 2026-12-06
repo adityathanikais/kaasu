@@ -5,9 +5,9 @@ After this one-time setup, every push to `main` on GitHub updates the live Apps 
 ## One-time (laptop, ~10 min)
 
 1. **Enable the Apps Script API** for your Google account: https://script.google.com/home/usersettings → toggle on.
-2. **Install Node.js** (https://nodejs.org, LTS) if you don't have it. Then in Terminal:
+2. **Install Node.js** (https://nodejs.org, LTS; on an older Mac, Node 18 from nodejs.org/download/release/v18.20.4/) if you don't have it. Then in Terminal:
    ```
-   npm install -g @google/clasp
+   sudo npm install -g @google/clasp@2.4.2
    clasp login
    ```
    A browser window asks you to sign in with the Google account that owns the script. When it says "Logged in", a file `~/.clasprc.json` now exists on your laptop.
