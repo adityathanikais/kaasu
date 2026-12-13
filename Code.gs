@@ -206,12 +206,19 @@ const CATEGORY_RENAMES = { 'Food': 'Food & dining', 'Driver': 'Help & staff', 'C
   'Electricity': 'Home & bills', 'Telecom': 'Home & bills', 'Groceries & pharmacy': 'Groceries', 'Kids & entertainment': 'Kids',
   'Gold / jewellery': 'Investment', 'Grooming': 'Personal care', 'Transfer / card payment': 'Transfer', 'Person · untagged': 'Untagged', 'Uncategorised': 'Untagged' };
 
+// Fixed = committed, recurring money (rent, bills, subscriptions, staff, EMIs). Variable = everything you decide day to day.
+const DEFAULT_FIXED = ['Home & bills', 'Subscriptions', 'Help & staff'];
 function ensureCategories() {
   const c = getOrCreate(T.CATS);
   if (c.getLastRow() === 0) {
-    c.appendRow(['Category', 'Emoji', 'Spend Y/N', 'Aliases (comma-separated words people can reply with)']);
-    DEFAULT_CATEGORIES.forEach(r => c.appendRow(r));
+    c.appendRow(['Category', 'Emoji', 'Spend Y/N', 'Aliases (comma-separated words people can reply with)', 'Fixed Y/N']);
+    DEFAULT_CATEGORIES.forEach(r => c.appendRow([...r, DEFAULT_FIXED.includes(r[0]) ? 'Y' : 'N']));
     c.setFrozenRows(1); c.setColumnWidth(4, 600);
+  } else if (String(c.getRange(1, 5).getValue() || '') === '') {
+    // Older sheet: add the Fixed column with sensible defaults (edit the Y/N cells, or say "fixed kids" / "variable kids" in chat).
+    c.getRange(1, 5).setValue('Fixed Y/N');
+    const names = c.getRange(2, 1, Math.max(c.getLastRow() - 1, 1), 1).getValues().map(r => String(r[0]).trim());
+    c.getRange(2, 5, names.length, 1).setValues(names.map(n => [DEFAULT_FIXED.includes(n) ? 'Y' : 'N']));
   }
   return c;
 }
@@ -219,10 +226,18 @@ let _cats = null;
 function getCategories() {
   if (_cats) return _cats;
   const c = ensureCategories();
-  const rows = c.getLastRow() < 2 ? [] : c.getRange(2, 1, c.getLastRow() - 1, 4).getValues();
+  const rows = c.getLastRow() < 2 ? [] : c.getRange(2, 1, c.getLastRow() - 1, 5).getValues();
   _cats = rows.filter(r => r[0]).map(r => ({ name: String(r[0]).trim(), emoji: String(r[1] || '').trim(), spend: String(r[2] || 'Y').toUpperCase().startsWith('N') ? 'N' : 'Y',
-    aliases: String(r[3] || '').toLowerCase().split(',').map(a => a.trim()).filter(Boolean) }));
+    aliases: String(r[3] || '').toLowerCase().split(',').map(a => a.trim()).filter(Boolean), fixed: String(r[4] || 'N').toUpperCase().startsWith('Y') }));
   return _cats;
+}
+const isFixed = (cat) => { const c = catByName(cat); return !!(c && c.fixed); };
+// "fixed kids" / "variable subscriptions" — flip a category.
+function setFixed(name, fixed) {
+  const c = ensureCategories(); const cat = matchCategory(name) || catByName(name); if (!cat) return null;
+  const names = c.getRange(2, 1, Math.max(c.getLastRow() - 1, 1), 1).getValues().map(r => String(r[0]).trim());
+  const i = names.indexOf(cat.name); if (i < 0) return null;
+  c.getRange(i + 2, 5).setValue(fixed ? 'Y' : 'N'); _cats = null; return catByName(cat.name);
 }
 const catByName = (name) => getCategories().find(c => c.name.toLowerCase() === String(name || '').toLowerCase());
 const catEmoji = (name) => { const c = catByName(name); return c ? c.emoji : '•'; };
@@ -500,15 +515,72 @@ function monthBlock() { const [a, b] = monthRange(0); return periodBlock(`${Util
 function yesterdayBlock() { const d = addDays(today(), -1); return periodBlock(`Yesterday (${Utilities.formatDate(parseDate(d), TZ, 'EEE d MMM')})`, d, d); }
 function lastWeekBlock() { const [a, b] = weekRange(-1); return periodBlock(`Last week (${rangeLabel(a, b)})`, a, b); }
 function lastMonthBlock() { const [a, b] = monthRange(-1); return periodBlock(Utilities.formatDate(parseDate(a), TZ, 'MMMM'), a, b, true); }
-// One block for any date range: total, per-day, table by category, transfers line.
+// One block for any date range: total, per-day, fixed/variable split (month views), table by category, transfers line.
 function periodBlock(label, from, to, perDay) {
   const rows = txRows().filter(r => { const d = dateStr(r[0]); return d >= from && d <= to; });
   const spend = rows.filter(r => r[7] === 'Y').reduce((a, r) => a + Number(r[2]), 0);
-  const transfers = rows.filter(r => r[7] !== 'Y' && r[6] !== 'Income').reduce((a, r) => a + Number(r[2]), 0);
   const m = {}; rows.filter(r => r[7] === 'Y').forEach(r => { m[r[6]] = (m[r[6]] || 0) + Number(r[2]); });
   const cats = Object.entries(m).sort((a, b) => b[1] - a[1]);
   const days = Math.max(1, Math.round((parseDate(to > today() ? today() : to) - parseDate(from)) / 86400000) + 1);
-  return `*${label} ${fmtINR(spend)}*` + (perDay ? ` · ${fmtINR(spend / days)}/day` : '') + whoLine(rows) + `\n${catTable(cats, 12)}` + nonSpendTable(rows);
+  return `*${label} ${fmtINR(spend)}*` + (perDay ? ` · ${fmtINR(spend / days)}/day` : '') + whoLine(rows) + (perDay ? fixedLine(rows) : '') + `\n${catTable(cats, 12)}` + nonSpendTable(rows);
+}
+// ---------- FIXED vs VARIABLE ----------
+function splitFixed(rows) {
+  let f = 0, v = 0; rows.filter(r => r[7] === 'Y').forEach(r => { if (isFixed(r[6])) f += Number(r[2]); else v += Number(r[2]); });
+  return { fixed: f, variable: v, total: f + v };
+}
+// "🔒 Fixed ₹18,400 (42%) · 🎯 Variable ₹25,700"
+function fixedLine(rows) {
+  const s = splitFixed(rows); if (!s.total) return '';
+  return `\n🔒 Fixed ${fmtINR(s.fixed)} (${Math.round(100 * s.fixed / s.total)}%) · 🎯 Variable ${fmtINR(s.variable)}`;
+}
+function fixedBlock() {
+  const [a, b] = monthRange(0); const rows = txRows().filter(r => { const d = dateStr(r[0]); return d >= a && d <= b; });
+  const s = splitFixed(rows); const fixedCats = getCategories().filter(c => c.fixed && c.spend === 'Y').map(c => `${c.emoji} ${c.name}`);
+  const m = {}; rows.filter(r => r[7] === 'Y' && isFixed(r[6])).forEach(r => { m[r[6]] = (m[r[6]] || 0) + Number(r[2]); });
+  return `*${Utilities.formatDate(parseDate(a), TZ, 'MMMM')} — fixed vs variable*\n` + barChart([['🔒 Fixed', s.fixed], ['🎯 Variable', s.variable]]) +
+    `\n\nFixed = committed, recurring money: ${fixedCats.join(', ') || 'nothing yet'}.\n` + (Object.keys(m).length ? catTable(Object.entries(m).sort((x, y) => y[1] - x[1]), 8) + '\n' : '') +
+    `_Change it with *fixed kids* or *variable subscriptions*. Everything else is variable — the part you can actually steer._`;
+}
+// ---------- CHARTS (monospace bars: WhatsApp can't draw, but ``` keeps every row aligned) ----------
+function barChart(list, width) {
+  width = width || 12; const max = Math.max(...list.map(([, v]) => Math.abs(v)), 1);
+  const w = Math.min(Math.max(...list.map(([l]) => l.length), 4), 16);
+  return '```\n' + list.map(([l, v]) => { const n = Math.round(width * Math.abs(v) / max); return `${l.slice(0, 16).padEnd(w)} ${'▇'.repeat(n).padEnd(width)} ${Math.round(v).toLocaleString('en-IN').padStart(7)}`; }).join('\n') + '\n```';
+}
+// chart · chart week · chart today · chart last month · chart fixed · chart daily · chart who · chart food
+function chartBlock(q) {
+  q = String(q || '').toLowerCase().trim();
+  if (/\b(fixed|variable)\b/.test(q)) return fixedBlock();
+  if (/\b(daily|days|day by day|trend)\b/.test(q)) {
+    const all = txRows(); const list = [];
+    for (let i = 13; i >= 0; i--) { const d = addDays(today(), -i); list.push([Utilities.formatDate(parseDate(d), TZ, 'EEE d'), all.filter(r => dateStr(r[0]) === d && r[7] === 'Y').reduce((a, r) => a + Number(r[2]), 0)]); }
+    const tot = list.reduce((a, [, v]) => a + v, 0);
+    return `*Last 14 days — ${fmtINR(tot)} · ${fmtINR(tot / 14)}/day*\n` + barChart(list, 12);
+  }
+  let label, a, b;
+  if (/last\s+month/.test(q)) { [a, b] = monthRange(-1); label = Utilities.formatDate(parseDate(a), TZ, 'MMMM'); }
+  else if (/last\s+week/.test(q)) { [a, b] = weekRange(-1); label = 'Last week'; }
+  else if (/\bweek\b/.test(q)) { [a, b] = weekRange(0); label = 'This week'; }
+  else if (/\b(today|day)\b/.test(q)) { a = b = today(); label = 'Today'; }
+  else if (/\byesterday\b/.test(q)) { a = b = addDays(today(), -1); label = 'Yesterday'; }
+  else { [a, b] = monthRange(0); label = Utilities.formatDate(parseDate(a), TZ, 'MMMM') + ' so far'; }
+  const rows = txRows().filter(r => { const d = dateStr(r[0]); return d >= a && d <= b && r[7] === 'Y'; });
+  const total = rows.reduce((x, r) => x + Number(r[2]), 0);
+  if (/\b(who|people|person|each|split)\b/.test(q) && names().length > 1) {
+    const m = {}; rows.forEach(r => { const w = r[12] || names()[0]; m[w] = (m[w] || 0) + Number(r[2]); });
+    return `*${label} ${fmtINR(total)} — by person*\n` + barChart(names().map(n => [n, m[n] || 0]));
+  }
+  const want = q.replace(/\b(chart|graph|bars?|plot|this|last|month|week|today|day|yesterday|so far|by|of|for)\b/g, ' ').trim();
+  const cat = want ? (matchCategoryExact(want) || matchCategory(want)) : null;
+  if (cat) {
+    const m = {}; rows.filter(r => r[6] === cat.name).forEach(r => { const k = shortName(r[5]); m[k] = (m[k] || 0) + Number(r[2]); });
+    const list = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 10); const ct = list.reduce((x, [, v]) => x + v, 0);
+    return `*${label} — ${cat.emoji} ${cat.name} ${fmtINR(ct)}*\n` + (list.length ? barChart(list) : '```\n  nothing yet\n```');
+  }
+  const m = {}; rows.forEach(r => { m[r[6]] = (m[r[6]] || 0) + Number(r[2]); });
+  const list = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 10).map(([c, v]) => [`${catEmoji(c)} ${c}`, v]);
+  return `*${label} ${fmtINR(total)}*` + fixedLine(rows) + `\n` + (list.length ? barChart(list) : '```\n  nothing yet\n```') + `\n\n_Also: *chart fixed* · *chart daily* · *chart who* · *chart food week*_`;
 }
 const parseDate = (s) => new Date(s + 'T00:00:00+05:30');
 // "yesterday" | "5 dec" | "05/12" → yyyy-MM-dd (this year, or last year if that date is in the future). Empty → today.
@@ -570,7 +642,7 @@ function dailyDigest() {
   const f = flaggedMonth(); const day = Number(today().slice(8, 10)); const mtd = monthToDate();
   const untagged = txRows().filter(r => dateStr(r[0]).startsWith(today().slice(0, 7)) && r[6] === 'Untagged').length;
   const msg = `📊 *${Utilities.formatDate(new Date(), TZ, 'EEEE d MMM')}*\n\n` + todayBlock() + `\n\n` + weekBlock() + `\n\n` +
-    `Month so far ${fmtINR(mtd)} · ${fmtINR(mtd / day)}/day` +
+    `Month so far ${fmtINR(mtd)} · ${fmtINR(mtd / day)}/day` + fixedLine(txRows().filter(r => dateStr(r[0]).startsWith(today().slice(0, 7)))) +
     (f.count ? `\n⚠️ Watchlist: ${f.count} this month (${fmtINR(f.amount)})` : '') +
     (untagged ? `\n👤 ${untagged} untagged this month — reply to those alerts to sort them` : '');
   send(msg);
@@ -727,6 +799,8 @@ Every payment from the bank account pings here automatically. You only ever need
 • *yesterday* · *last week* · *last month*
 • *summary* (all of the above)
 • *details* — every payment today, one per line · *details food week* · *details asha month*
+• *chart* — bar chart by category this month · *chart week* · *chart daily* (last 14 days) · *chart who* · *chart food*
+• *fixed* — fixed vs variable this month (fixed = bills, subscriptions, staff; change with *fixed kids* / *variable kids*)
 
 *2. Name a payment the bot didn't recognise* — swipe-reply on that alert and type one word:
 food · groceries · shopping · cab · travel · bills · health · kids · fun · help · gift · transfer
@@ -768,6 +842,16 @@ function handleUserText(t, replyTo, repliedTo, msgId) {
   // Line items: "details" (today, everything) · "details food" · "details travel week" · "list month" · "food details"
   m = t.match(/^\/?(?:(?:details?|list|items|breakdown|lines?|show)\s*(.*)|(.+?)\s+(?:details?|list|items|breakdown|lines?))$/i);
   if (m) return reply(detailsBlock((m[1] || m[2] || '').trim()));
+  // Charts: "chart", "chart week", "chart fixed", "chart daily", "chart who", "chart food month", "graph"
+  m = t.match(/^\/?(?:chart|graph|bars?|plot)\b\s*(.*)$/i);
+  if (m) return reply(chartBlock(m[1]));
+  // Fixed vs variable: "fixed" shows the split · "fixed kids" / "variable kids" moves a category
+  m = t.match(/^\/?(fixed|variable)(?:\s+(.+))?$/i);
+  if (m) {
+    if (!m[2]) return reply(fixedBlock());
+    const c = setFixed(m[2], /^fixed$/i.test(m[1]));
+    return reply(c ? `${c.emoji} ${c.name} now counts as *${/^fixed$/i.test(m[1]) ? 'fixed' : 'variable'}*.\n\n` + fixedBlock() : `I don't know a category called "${m[2]}". Send *categories* for the list.`);
+  }
   // A person's name in a question ("what did asha spend this month", "asha week") → her line items.
   if (names().some(n => new RegExp('\\b' + n.toLowerCase() + '\\b', 'i').test(t)) && t.split(/\s+/).length <= 8 && !/\d/.test(t) && !/^\/?(tag|rule|add|new)\b/i.test(t))
     return reply(detailsBlock(t.toLowerCase().replace(/\b(what|did|does|do|has|how much|spend|spent|spending|show|me|details?|list)\b/g, ' ')));

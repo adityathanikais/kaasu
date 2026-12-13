@@ -26,6 +26,8 @@ Tracking apps show you charts after the month is over. The moment that changes b
 - **One-word categorisation** by replying to an alert — the bot learns the payee for next time
 - **Totals on demand**: `today`, `week` (Sunday-start), `month`, `yesterday`, `last week`, `summary`
 - **Line items**: `details`, `details food week`, `what did asha spend this month`
+- **Charts** (monospace bars, right in WhatsApp): `chart` by category, `chart week`, `chart daily` (last 14 days), `chart who`, `chart food`
+- **Fixed vs variable**: month views and the digest show `🔒 Fixed ₹x (42%) · 🎯 Variable ₹y`. Fixed = bills, subscriptions, staff by default (Categories tab, column E); `fixed kids` / `variable kids` to change
 - **Manual & back-dated entries**: `450 coffee`, `yesterday 1311 food @ Corner Cafe for Asha`
 - **Paste any bank SMS** into the chat and it's logged — the universal fallback that needs no phone setup
 - **Rules**: `rule amazon now groceries` — teach it permanently; `delete` by replying to a wrong alert
@@ -72,6 +74,8 @@ Parsers included: IDFC First, Axis, Kotak (UPI and card formats). Adding a bank 
 |---|---|
 | `today` · `week` · `month` · `yesterday` · `last week` · `summary` | Totals by category, with per-person split |
 | `details` · `details food week` · `asha month` | Numbered line items |
+| `chart` · `chart week` · `chart daily` · `chart who` · `chart food` | Bar charts |
+| `fixed` · `fixed kids` · `variable kids` | Fixed vs variable split; move a category |
 | *(reply to an alert)* `food` | Tag it, learn the payee |
 | `tag starbucks food` | Tag the latest payment matching a name |
 | `rule amazon now groceries` | Permanent rule, re-files past rows |
