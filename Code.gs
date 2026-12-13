@@ -402,7 +402,8 @@ function wabaId() {
   return '';
 }
 // Creates the kaasu_alert template (admin: "setup template" in chat, or run createTemplateV2 in the editor).
-function createTemplateV2() {
+function createTemplateV2() { const out = createTemplateV2_(); Logger.log(out); return out; }
+function createTemplateV2_() {
   const waba = wabaId(); if (!waba) return 'I could not find your WhatsApp Business Account ID. Put it in the Config tab as WA_WABA_ID, or send: setup template 1234567890';
   const payload = { name: TEMPLATE_V2, language: 'en', category: 'UTILITY', components: [
     { type: 'BODY', text: 'Kaasu · *{{1}}*\n{{2}}\n\n*Today {{3}}* · {{4}}\n{{5}}\n\nTap *Got it* to reply here for 24 hours: tag a payment, delete one, or ask for details.',
@@ -415,7 +416,8 @@ function createTemplateV2() {
   if (j.error && /already exists/i.test(j.error.error_user_msg || j.error.message || '')) return templateStatus();
   return `❌ Meta said: ${(j.error && (j.error.error_user_msg || j.error.message)) || r.getContentText().slice(0, 300)}`;
 }
-function templateStatus() {
+function templateStatus() { const out = templateStatus_(); Logger.log(out); return out; }
+function templateStatus_() {
   const waba = wabaId(); if (!waba) return 'I could not find your WhatsApp Business Account ID — put it in the Config tab as WA_WABA_ID.';
   const j = graphGet(`${waba}/message_templates?name=${TEMPLATE_V2}&fields=name,status,rejected_reason`);
   const t = (j.data || []).find(x => x.name === TEMPLATE_V2);
