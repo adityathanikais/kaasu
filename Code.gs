@@ -532,22 +532,27 @@ function splitFixed(rows) {
 // "🔒 Fixed ₹18,400 (42%) · 🎯 Variable ₹25,700"
 function fixedLine(rows) {
   const s = splitFixed(rows); if (!s.total) return '';
-  return `\n🔒 Fixed ${fmtINR(s.fixed)} (${Math.round(100 * s.fixed / s.total)}%) · 🎯 Variable ${fmtINR(s.variable)}`;
+  return `\n${FIXED_SQ} Fixed ${fmtINR(s.fixed)} (${Math.round(100 * s.fixed / s.total)}%) · ${VAR_SQ} Variable ${fmtINR(s.variable)}`;
 }
 function fixedBlock() {
   const [a, b] = monthRange(0); const rows = txRows().filter(r => { const d = dateStr(r[0]); return d >= a && d <= b; });
   const s = splitFixed(rows); const fixedCats = getCategories().filter(c => c.fixed && c.spend === 'Y').map(c => `${c.emoji} ${c.name}`);
   const m = {}; rows.filter(r => r[7] === 'Y' && isFixed(r[6])).forEach(r => { m[r[6]] = (m[r[6]] || 0) + Number(r[2]); });
-  return `*${Utilities.formatDate(parseDate(a), TZ, 'MMMM')} — fixed vs variable*\n` + barChart([['🔒 Fixed', s.fixed], ['🎯 Variable', s.variable]]) +
+  return `*${Utilities.formatDate(parseDate(a), TZ, 'MMMM')} — fixed vs variable*\n` + barChart([{ emoji: FIXED_SQ, name: 'Fixed', value: s.fixed, fixed: true }, { emoji: VAR_SQ, name: 'Variable', value: s.variable }]) +
     `\n\nFixed = committed, recurring money: ${fixedCats.join(', ') || 'nothing yet'}.\n` + (Object.keys(m).length ? catTable(Object.entries(m).sort((x, y) => y[1] - x[1]), 8) + '\n' : '') +
     `_Change it with *fixed kids* or *variable subscriptions*. Everything else is variable — the part you can actually steer._`;
 }
 // ---------- CHARTS (monospace bars: WhatsApp can't draw, but ``` keeps every row aligned) ----------
-function barChart(list, width) {
-  width = width || 12; const max = Math.max(...list.map(([, v]) => Math.abs(v)), 1);
-  const w = Math.min(Math.max(...list.map(([l]) => l.length), 4), 16);
-  return '```\n' + list.map(([l, v]) => { const n = Math.round(width * Math.abs(v) / max); return `${l.slice(0, 16).padEnd(w)} ${'▇'.repeat(n).padEnd(width)} ${Math.round(v).toLocaleString('en-IN').padStart(7)}`; }).join('\n') + '\n```';
+// rows: [{ emoji, name, value, fixed }]. 🟩 = fixed, 🟦 = variable. The number sits before the bar so the columns stay
+// aligned however wide the emoji squares render; the one emoji in front of every label keeps the names aligned too.
+const FIXED_SQ = '🟩', VAR_SQ = '🟦';
+function barChart(rows, width, scaleMax) {
+  width = width || 8; const max = scaleMax || Math.max(...rows.map(r => Math.abs(r.value)), 1);
+  const w = Math.min(Math.max(...rows.map(r => r.name.length), 4), 14);
+  return '```\n' + rows.map(r => { const n = Math.max(r.value > 0 ? 1 : 0, Math.round(width * Math.abs(r.value) / max));
+    return `${r.emoji || '•'} ${r.name.slice(0, 14).padEnd(w)} ${Math.round(r.value).toLocaleString('en-IN').padStart(6)} ${(r.fixed ? FIXED_SQ : VAR_SQ).repeat(n)}`; }).join('\n') + '\n```';
 }
+const legend = () => `${FIXED_SQ} fixed · ${VAR_SQ} variable`;
 // chart · chart week · chart today · chart last month · chart fixed · chart daily · chart who · chart food
 function chartBlock(q) {
   q = String(q || '').toLowerCase().trim();
@@ -556,7 +561,7 @@ function chartBlock(q) {
     const all = txRows(); const list = [];
     for (let i = 13; i >= 0; i--) { const d = addDays(today(), -i); list.push([Utilities.formatDate(parseDate(d), TZ, 'EEE d'), all.filter(r => dateStr(r[0]) === d && r[7] === 'Y').reduce((a, r) => a + Number(r[2]), 0)]); }
     const tot = list.reduce((a, [, v]) => a + v, 0);
-    return `*Last 14 days — ${fmtINR(tot)} · ${fmtINR(tot / 14)}/day*\n` + barChart(list, 12);
+    return `*Last 14 days — ${fmtINR(tot)} · ${fmtINR(tot / 14)}/day*\n` + barChart(list.map(([d, v]) => ({ emoji: '📅', name: d, value: v })));
   }
   let label, a, b;
   if (/last\s+month/.test(q)) { [a, b] = monthRange(-1); label = Utilities.formatDate(parseDate(a), TZ, 'MMMM'); }
@@ -569,18 +574,23 @@ function chartBlock(q) {
   const total = rows.reduce((x, r) => x + Number(r[2]), 0);
   if (/\b(who|people|person|each|split)\b/.test(q) && names().length > 1) {
     const m = {}; rows.forEach(r => { const w = r[12] || names()[0]; m[w] = (m[w] || 0) + Number(r[2]); });
-    return `*${label} ${fmtINR(total)} — by person*\n` + barChart(names().map(n => [n, m[n] || 0]));
+    return `*${label} ${fmtINR(total)} — by person*\n` + barChart(names().map(n => ({ emoji: '👤', name: n, value: m[n] || 0 })));
   }
   const want = q.replace(/\b(chart|graph|bars?|plot|this|last|month|week|today|day|yesterday|so far|by|of|for)\b/g, ' ').trim();
   const cat = want ? (matchCategoryExact(want) || matchCategory(want)) : null;
   if (cat) {
     const m = {}; rows.filter(r => r[6] === cat.name).forEach(r => { const k = shortName(r[5]); m[k] = (m[k] || 0) + Number(r[2]); });
     const list = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 10); const ct = list.reduce((x, [, v]) => x + v, 0);
-    return `*${label} — ${cat.emoji} ${cat.name} ${fmtINR(ct)}*\n` + (list.length ? barChart(list) : '```\n  nothing yet\n```');
+    return `*${label} — ${cat.emoji} ${cat.name} ${fmtINR(ct)}*\n` + (list.length ? barChart(list.map(([n, v]) => ({ emoji: cat.emoji, name: n, value: v, fixed: cat.fixed }))) : '```\n  nothing yet\n```');
   }
   const m = {}; rows.forEach(r => { m[r[6]] = (m[r[6]] || 0) + Number(r[2]); });
-  const list = Object.entries(m).sort((x, y) => y[1] - x[1]).slice(0, 10).map(([c, v]) => [`${catEmoji(c)} ${c}`, v]);
-  return `*${label} ${fmtINR(total)}*` + fixedLine(rows) + `\n` + (list.length ? barChart(list) : '```\n  nothing yet\n```') + `\n\n_Also: *chart fixed* · *chart daily* · *chart who* · *chart food week*_`;
+  const list = Object.entries(m).sort((x, y) => y[1] - x[1]).map(([c, v]) => ({ emoji: catEmoji(c), name: c, value: v, fixed: isFixed(c) }));
+  if (!list.length) return `*${label} ${fmtINR(total)}*\n\`\`\`\n  nothing yet\n\`\`\``;
+  // Two groups, same scale: what you're committed to, then what you chose. Bars are scaled to the biggest category overall.
+  const sp = splitFixed(rows); const max = Math.max(...list.map(r => r.value));
+  const group = (rows, title, amt) => rows.length ? `\n${title} *${fmtINR(amt)}*\n` + barChart(rows, 8, max) : '';
+  return `*${label} ${fmtINR(total)}*` + group(list.filter(r => !r.fixed).slice(0, 8), `${VAR_SQ} Variable`, sp.variable) + group(list.filter(r => r.fixed).slice(0, 6), `${FIXED_SQ} Fixed`, sp.fixed) +
+    `\n_Also: *chart fixed* · *chart daily* · *chart who* · *chart food week*_`;
 }
 const parseDate = (s) => new Date(s + 'T00:00:00+05:30');
 // "yesterday" | "5 dec" | "05/12" → yyyy-MM-dd (this year, or last year if that date is in the future). Empty → today.
