@@ -23,9 +23,9 @@ Every alert goes to WhatsApp. Nothing to install on anyone's phone.
 
 ## How it behaves
 - WhatsApp only lets a business send free-form text to someone who has messaged it in the last 24 h. Inside that window alerts arrive as normal text with the monospace tables; outside it they go through a template.
-- **Better template (`kaasu_update`, recommended).** Two lines of content plus a *Got it* button. Tapping the button counts as messaging the bot, which reopens that person's 24 h window, so their next alerts come back fully formatted. Create it from the chat: as the admin, send `setup template <WABA ID>` (the WhatsApp Business Account ID is on the API Setup page; or put it in Config as `WA_WABA_ID` and send `setup template`). Check with `template status`; once APPROVED (usually minutes) it is used automatically. Until then the one-line `spend_alert` is used.
+- **Better template (`kaasu_alert`, recommended).** A real alert rather than one line: bold payment line, category · time · bank · who, *Today* total with week and month, top categories of the day, and a *Got it* button. Nobody has to message the bot to get readable alerts. Tapping *Got it* counts as messaging it, which lets that person reply (tag, delete, details) and get the full monospace breakdown for 24 h. Create it from the chat: as the admin, send `setup template` (the account ID is discovered from the token; or pass it: `setup template <WABA ID>`, or set Config `WA_WABA_ID`). Check with `template status`; once APPROVED (usually minutes) it is used automatically, and the bot sends it directly to anyone it knows hasn't messaged in 24 h. Until then the one-line `spend_alert` is used.
 - Cost: free on the test number. If you later move to a real number, about ₹0.145 per templated alert, free inside the 24 h window.
-- Someone who never replies to the bot only ever sees template alerts; tapping *Got it* once a day, or sending `today`, keeps them on full alerts.
+- Someone who never replies to the bot gets every alert as `kaasu_alert`; tapping *Got it* or sending `today` switches them to the full text version with tables for 24 h.
 
 ## If anything in Meta's UI looks different
 The menus move but the four things you need don't: Phone number ID, verified recipients, a never-expiring token, an approved `{{1}}` utility template.
