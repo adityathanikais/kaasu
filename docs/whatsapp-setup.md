@@ -22,9 +22,10 @@ Every alert goes to WhatsApp. Nothing to install on anyone's phone.
    ✅ Script → run `testWhatsApp` → "Spend tracker connected" arrives on WhatsApp. (Until the template is approved, the test fails with a template error — wait and rerun.)
 
 ## How it behaves
-- If either of you has messaged the number in the last 24 h, alerts arrive as normal text. Otherwise they go through the template — same content, one line.
-- Cost: free on the test number. If you later move to a real number, ₹0.145 per templated alert, free inside the 24 h window.
-- Reply to the number once a day ("ok") and everything stays free-form and free.
+- WhatsApp only lets a business send free-form text to someone who has messaged it in the last 24 h. Inside that window alerts arrive as normal text with the monospace tables; outside it they go through a template.
+- **Better template (`kaasu_update`, recommended).** Two lines of content plus a *Got it* button. Tapping the button counts as messaging the bot, which reopens that person's 24 h window, so their next alerts come back fully formatted. Create it from the chat: as the admin, send `setup template <WABA ID>` (the WhatsApp Business Account ID is on the API Setup page; or put it in Config as `WA_WABA_ID` and send `setup template`). Check with `template status`; once APPROVED (usually minutes) it is used automatically. Until then the one-line `spend_alert` is used.
+- Cost: free on the test number. If you later move to a real number, about ₹0.145 per templated alert, free inside the 24 h window.
+- Someone who never replies to the bot only ever sees template alerts; tapping *Got it* once a day, or sending `today`, keeps them on full alerts.
 
 ## If anything in Meta's UI looks different
 The menus move but the four things you need don't: Phone number ID, verified recipients, a never-expiring token, an approved `{{1}}` utility template.
