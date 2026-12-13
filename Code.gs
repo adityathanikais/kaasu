@@ -358,12 +358,59 @@ function sendWhatsApp(to, html) {
   logUnparsed('WhatsApp text', r.getContentText());
   return sendWhatsAppTemplate(to, text);
 }
+// Outside the 24h window only templates deliver. v2 (`kaasu_update`) keeps two lines of content and carries a "Got it"
+// quick-reply button: tapping it counts as the person messaging us, which reopens the 24h window so the next alerts arrive
+// as full formatted text. Falls back to the one-line `spend_alert` template until kaasu_update is approved.
+const TEMPLATE_V2 = 'kaasu_update';
+function templateParts(text) {
+  const clean = String(text).replace(/```/g, '').replace(/\n*_What was this\?[^\n]*$/m, '').replace(/[*_]/g, '').trim();
+  const flat = (x) => x.replace(/\s*\n+\s*/g, ' · ').replace(/\s{2,}/g, ' ').trim().replace(/^(?:· )+|(?: ·)+$/g, '').trim();
+  const i = clean.indexOf('\n\n'); const lines = clean.split('\n');
+  const a = flat(i > 0 ? clean.slice(0, i) : lines[0]).slice(0, 300) || 'Kaasu';
+  const b = flat(i > 0 ? clean.slice(i + 2) : lines.slice(1).join('\n')).slice(0, 650) || 'Reply "today" for totals.';
+  return [a, b];
+}
 function sendWhatsAppTemplate(to, text) {
+  const lang = { code: cfg('WA_LANG', 'en') }; const cache = CacheService.getScriptCache();
+  if (cfg('WA_TEMPLATE_V2', 'on') !== 'off' && !cache.get('tpl2:down')) {
+    const [a, b] = templateParts(text);
+    const r = waPost({ messaging_product: 'whatsapp', to, type: 'template', template: { name: TEMPLATE_V2, language: lang,
+      components: [{ type: 'body', parameters: [{ type: 'text', text: a }, { type: 'text', text: b }] },
+                   { type: 'button', sub_type: 'quick_reply', index: '0', parameters: [{ type: 'payload', payload: 'KAASU_OPEN' }] }] } });
+    if (r.getResponseCode() < 300) return r;
+    logUnparsed('WhatsApp template v2', r.getContentText());
+    cache.put('tpl2:down', '1', 1800); // not approved yet / paused: use the old template for the next 30 min instead of failing every alert
+  }
   const flat = String(text).replace(/```/g, '').replace(/[*_]/g, '').replace(/\s*\n+\s*/g, ' · ').replace(/\s{2,}/g, ' ').slice(0, 1000);
-  const r = waPost({ messaging_product: 'whatsapp', to, type: 'template', template: { name: cfg('WA_TEMPLATE', 'spend_alert'), language: { code: cfg('WA_LANG', 'en') },
+  const r = waPost({ messaging_product: 'whatsapp', to, type: 'template', template: { name: cfg('WA_TEMPLATE', 'spend_alert'), language: lang,
     components: [{ type: 'body', parameters: [{ type: 'text', text: flat }] }] } });
   if (r.getResponseCode() >= 300) logUnparsed('WhatsApp template', r.getContentText());
   return r;
+}
+// Creates the kaasu_update template on your WhatsApp Business Account (admin: "setup template" in chat, or run here).
+// Needs Config WA_WABA_ID (WhatsApp Manager → the account's ID, also shown in the app dashboard's API Setup page).
+function createTemplateV2() {
+  const waba = String(cfg('WA_WABA_ID', '')).replace(/\D/g, ''); if (!waba) return 'Add WA_WABA_ID to the Config tab first (or send: setup template 1234567890).';
+  const payload = { name: TEMPLATE_V2, language: 'en', category: 'UTILITY', components: [
+    { type: 'BODY', text: 'Kaasu update\n{{1}}\n{{2}}\n\nTap *Got it* and the next 24 hours of alerts arrive in full, with totals by category.',
+      example: { body_text: [['💸 ₹620 · Zomato · 🍔 Food & dining · 13:05 · IDFC', 'Today ₹1,840 · Food & dining 1,220 · Groceries 620']] } },
+    { type: 'BUTTONS', buttons: [{ type: 'QUICK_REPLY', text: 'Got it' }] }] };
+  const r = UrlFetchApp.fetch(`https://graph.facebook.com/v21.0/${waba}/message_templates`, { method: 'post', contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + cfg('WA_TOKEN') }, payload: JSON.stringify(payload), muteHttpExceptions: true });
+  let j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+  if (r.getResponseCode() < 300) return `✅ Template ${TEMPLATE_V2} submitted (status ${j.status || 'PENDING'}). Send *template status* in a few minutes; once APPROVED, out-of-window alerts switch to it automatically.`;
+  if (j.error && /already exists/i.test(j.error.error_user_msg || j.error.message || '')) return templateStatus();
+  return `❌ Meta said: ${(j.error && (j.error.error_user_msg || j.error.message)) || r.getContentText().slice(0, 300)}`;
+}
+function templateStatus() {
+  const waba = String(cfg('WA_WABA_ID', '')).replace(/\D/g, ''); if (!waba) return 'Add WA_WABA_ID to the Config tab first.';
+  const r = UrlFetchApp.fetch(`https://graph.facebook.com/v21.0/${waba}/message_templates?name=${TEMPLATE_V2}&fields=name,status,rejected_reason,quality_score`,
+    { headers: { Authorization: 'Bearer ' + cfg('WA_TOKEN') }, muteHttpExceptions: true });
+  let j = {}; try { j = JSON.parse(r.getContentText()); } catch (e) {}
+  const t = (j.data || []).find(x => x.name === TEMPLATE_V2);
+  if (!t) return j.error ? `❌ ${j.error.message}` : `${TEMPLATE_V2} doesn't exist yet — send *setup template*.`;
+  if (t.status === 'APPROVED') CacheService.getScriptCache().remove('tpl2:down');
+  return `${TEMPLATE_V2}: *${t.status}*` + (t.rejected_reason && t.rejected_reason !== 'NONE' ? ` (${t.rejected_reason})` : '') + (t.status === 'APPROVED' ? ' — in use for anyone outside the 24h window.' : '');
 }
 function waPost(payload) {
   return UrlFetchApp.fetch(`https://graph.facebook.com/v21.0/${cfg('WA_PHONE_ID')}/messages`, { method: 'post', contentType: 'application/json',
@@ -647,6 +694,8 @@ function handleWhatsAppWebhook(body) {
       const from = String(m.from || '').replace(/\D/g, '');
       if (!allowed.includes(from)) return;
       const text = (m.text && m.text.body) || (m.button && m.button.text) || (m.interactive && m.interactive.button_reply && m.interactive.button_reply.title) || '';
+      // "Got it" on a template: the tap itself reopened this person's 24h window, so confirm with a proper formatted summary.
+      if ((m.button && m.button.payload === 'KAASU_OPEN') || /^got it$/i.test(text.trim())) { sendWhatsApp(from, `✅ Full alerts are back on for the next 24 hours.\n\n` + todayBlock()); return; }
       const repliedTo = m.context && m.context.id;
       handleUserText(text.trim(), from, repliedTo, m.id);
     });
@@ -722,6 +771,9 @@ function handleUserText(t, replyTo, repliedTo, msgId) {
   if (/^\/?(help|\?|hi|hello|hey|start|menu|commands)$/i.test(t)) return reply(helpText());
   if (/^\/?(categories|cats|list)$/i.test(t)) return reply('*Categories*\n' + getCategories().map(c => `${c.emoji} ${c.name}${c.spend === 'N' ? ' (not counted)' : ''}`).join('\n'));
   if (/^\/?repair$/i.test(t)) return reply(isAdmin(replyTo) ? repairData() : 'Only the admin number can run repair.');
+  m = t.match(/^\/?(?:setup|create)\s+template(?:\s+(\d{8,}))?$/i);
+  if (m) { if (!isAdmin(replyTo)) return reply('Only the admin number can do that.'); if (m[1]) setCfg('WA_WABA_ID', m[1]); return reply(createTemplateV2()); }
+  if (/^\/?template\s+status$/i.test(t)) return reply(isAdmin(replyTo) ? templateStatus() : 'Only the admin number can do that.');
   if (/^\/?(intro|welcome|broadcast help)$/i.test(t)) { if (!isAdmin(replyTo)) return reply('Only the admin number can do that.'); send(helpText()); return; }
   // "add category Pets 🐶" / "new category Pets" / "add category Pets 🐶 not counted"
   m = t.match(/^\/?(?:add|new)\s+category\s+(.+?)(?:\s+(not counted|no))?$/i);
