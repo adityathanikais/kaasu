@@ -434,11 +434,14 @@ function createTemplateV2_() {
 function templateStatus() { const out = templateStatus_(); Logger.log(out); return out; }
 function templateStatus_() {
   const waba = wabaId(); if (!waba) return 'I could not find your WhatsApp Business Account ID — put it in the Config tab as WA_WABA_ID.';
-  const j = graphGet(`${waba}/message_templates?name=${TEMPLATE_V2}&fields=name,status,rejected_reason`);
-  const t = (j.data || []).find(x => x.name === TEMPLATE_V2);
-  if (!t) return j.error ? `❌ ${j.error.message}` : `${TEMPLATE_V2} doesn't exist yet — send *setup template*.`;
-  if (t.status === 'APPROVED') CacheService.getScriptCache().remove('tpl2:down');
-  return `${TEMPLATE_V2}: *${t.status}*` + (t.rejected_reason && t.rejected_reason !== 'NONE' ? ` (${t.rejected_reason})` : '') + (t.status === 'APPROVED' ? ' — in use for anyone outside the 24h window.' : '');
+  const j = graphGet(`${waba}/message_templates?fields=name,status,category,rejected_reason,quality_score&limit=50`);
+  if (j.error) return `❌ ${j.error.message}`;
+  const all = j.data || []; const t = all.find(x => x.name === TEMPLATE_V2);
+  if (t && t.status === 'APPROVED') CacheService.getScriptCache().remove('tpl2:down');
+  // Category matters: Meta frequency-caps MARKETING templates per user (error 131049) and may recategorise a template on review.
+  const lines = all.map(x => `• ${x.name}: *${x.status}* · ${x.category}` + (x.rejected_reason && x.rejected_reason !== 'NONE' ? ` (${x.rejected_reason})` : '') + (x.quality_score && x.quality_score.score ? ` · quality ${x.quality_score.score}` : ''));
+  return (t ? `${TEMPLATE_V2} is ${t.status === 'APPROVED' ? 'in use for anyone outside the 24h window' : t.status}.` : `${TEMPLATE_V2} doesn't exist yet — send *setup template*.`) + `\n\n` + lines.join('\n') +
+    (all.some(x => x.category === 'MARKETING') ? `\n\n⚠️ A MARKETING template gets throttled per person by Meta (error 131049). Alerts must be UTILITY.` : '');
 }
 function waPost(payload) {
   return UrlFetchApp.fetch(`https://graph.facebook.com/v21.0/${cfg('WA_PHONE_ID')}/messages`, { method: 'post', contentType: 'application/json',
